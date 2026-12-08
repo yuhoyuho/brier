@@ -1,0 +1,13 @@
+{
+  "eval_from": "2024-01-02",
+  "eval_to": "2024-02-08",
+  "eval_as_of": "2024-02-14T13:05:00+09:00",
+  "rows": [
+    {"ticker_code":"SYN001","prediction_date":"2024-01-08","y":1,"status":"confirmed","p":{"baseline":0.5,"logreg":0.75,"lgbm":0.9}},
+    {"ticker_code":"SYN001","prediction_date":"2024-02-05","y":0,"status":"confirmed","p":{"baseline":0.5,"logreg":0.25,"lgbm":0.2}},
+    {"ticker_code":"SYN002","prediction_date":"2024-02-06","y":1,"status":"confirmed","p":{"baseline":0.8,"logreg":0.5,"lgbm":0.6}},
+    {"ticker_code":"SYN002","prediction_date":"2024-02-07","y":0,"status":"confirmed","p":{"baseline":0.9,"logreg":0.8}},
+    {"ticker_code":"SYN001","prediction_date":"2024-02-08","y":null,"status":"pending","p":{"baseline":0.1,"logreg":0.2,"lgbm":0.3}},
+    {"ticker_code":"SYN002","prediction_date":"2024-02-08","y":1,"status":"confirmed","label_available_at":"2024-02-14T13:00:00+09:00","target_ingested_at":"2024-02-14T13:10:00+09:00","confirmed_at":"2024-02-14T13:12:00+09:00","p":{"baseline":0.1,"logreg":0.2,"lgbm":0.3}}
+  ]
+}

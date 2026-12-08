@@ -1,0 +1,46 @@
+name: Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verification mode
+        type: choice
+        options: [quick, full]
+        default: full
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' || vars.BRIER_FULL_CI == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERIFY_MODE: ${{ inputs.mode || 'full' }}
+      BRIER_REQUIRE_COMPARISON: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: ./scripts/verify.sh "$VERIFY_MODE"
+      - name: Upload verification logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verification-${{ github.run_attempt }}
+          path: |
+            artifacts/verify/*/*.log
+            artifacts/verify/*/*.tsv
+            artifacts/verify/*/playwright-report/
+            artifacts/verify/*/playwright-results/
+          if-no-files-found: ignore

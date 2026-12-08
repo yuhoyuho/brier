@@ -1,0 +1,82 @@
+# 작업과 완료 조건
+
+작업 하나를 `/implement-task [ID]`로 시작한다. 작업 전에 완료 조건을 읽고, 끝날 때 명령·결과·로그·미검증 항목을 기록한다.
+
+| ID | 작업 | 선행 | 상태 |
+|---|---|---|---|
+| H00 | Claude Code 하네스와 인수 테스트 계약 | — | 완료 |
+| P01 | 예측 계약과 시점 검증 | H00 | 완료 |
+| P02 | 합성 기준 모델에서 첫 화면까지 | P01 | 대기 |
+| P03 | 세 모델 비교와 월·종목 상세 | P02 | 대기 |
+| P04 | 시세 백필과 포트폴리오 데모 | P03 | 대기 |
+
+## P01 예측 계약과 시점 검증
+
+- [x] [예측 타임라인](prediction-timeline.md)의 라벨 식, 기준 가격, 거래일 및 갱신 가정을 운영 코드와 캘린더에 반영한다.
+- [x] Python 3.12·uv 백엔드와 Node.js 24·npm 프론트 스캐폴딩, 잠금 파일, pytest와 Vitest 진입점을 만든다.
+- [x] `test_point_in_time.py`로 13:00에는 목요일 일봉, 13:10부터 금요일 일봉을 쓰는지 확인한다. 추정 백필의 컷오프와 운영 예측의 기본 16:00도 검증한다.
+- [x] `test_walk_forward.py`로 목표일이 지났어도 도착·확정이 컷오프보다 늦은 관측 라벨이 학습에서 제외되는지 확인한다. fit과 보정이 실제로 같은 시점 제약을 적용하는지 테스트한다.
+- [x] FSC의 공개 문서와 백테스트 가정을 타임라인에 유지한다. 인증이 필요한 확인 항목은 P04에서 닫는다. `quick`을 통과한다.
+
+## P02 합성 기준 모델에서 첫 화면까지
+
+- [ ] 빈 PostgreSQL에서 Alembic 마이그레이션, 합성 데이터 생성·수집, 라벨링, 기준 모델 백테스트가 실 CLI로 실행된다.
+- [ ] 같은 합성 배치를 두 번 실행해서 실행 ID, 예측 키·확률, 평가 키·라벨, Brier와 n이 바뀌지 않는다. 중복 키가 생기면 검증에 실패한다.
+- [ ] FastAPI 지표 응답이 고정 픽스처의 전체 `0.3375 (n=4)`, 1월 `0.25 (n=1)`, 2월 `0.3666666667 (n=3)`과 일치한다. 평가 컷오프에 미확정인 행은 집계에서 제외하고 예측 이력에는 남긴다.
+- [ ] 브라우저 카드·표가 합성 배치의 API 값 및 손계산 실행의 `0.3375 (n=4)`를 각각 표시한다. 화면에 합성 데이터 출처가 보인다. `baseline` 프로필로 `full`을 통과한다.
+
+## P03 세 모델 비교와 월·종목 상세
+
+- [ ] 로지스틱 회귀와 LightGBM 워크포워드·보정을 추가한다. 한 모델이 빠진 행은 공통 표본에서 빠지고 응답이 각 그룹의 실제 n을 표시한다. 모델 열만 바꿔도 표본이 유지되고 기간·종목 필터는 표본을 좁힌다.
+- [ ] 1행·2행인 서로 다른 두 월의 손계산 점수 및 전체·필터 점수를 pytest로 검증한다.
+- [ ] Playwright로 모델·종목을 바꿔 같은 실행·필터의 API와 카드·표·차트를 비교한다. 기준 모델에 진 월의 실제 차트 점을 클릭해 해당 월의 예측 내역과 요약을 확인한다. 종목 이력에서 미확정 표시를 확인한다.
+- [ ] `scripts/verify-profile`을 `comparison`으로 올리고 로컬과 수동 GitHub Actions에서 `full`을 통과한다. PR에서 자동화할 때 저장소 Actions 변수 `BRIER_FULL_CI=1`을 설정한다. PR에서는 `comparison`을 강제한다.
+
+## P04 시세 백필과 포트폴리오 데모
+
+- [ ] 사용자 키가 있는 로컬 환경에서 FSC 1종목·1개월을 백필하고 재실행한다. 관측 사실과 미확인 항목은 `docs/verification-log.md` 및 예측 타임라인에 기록한다. 키와 실데이터는 로컬에 둔다.
+- [ ] 키 없는 합성 데모에서 전체 배치가 재현되고, 공개 설정이 실제 데이터셋의 기동을 거부하는지 확인한다. 공개 URL에서도 합성 출처와 주요 경로를 확인한다.
+- [ ] README에 재현 명령, 화면 데모, 기준 모델에 진 실제 합성 실행의 분석 링크를 기록한다. `/verify-release`에서 `comparison` 프로필의 `full`과 미검증 항목을 기록한다.
+
+## 검증 명령
+
+| 명령 | 검사 |
+|---|---|
+| `./scripts/verify.sh quick` | 잠긴 의존성 설치, DB 없이 실행하는 pytest, 프론트 타입 검사와 Vitest |
+| `./scripts/verify.sh full` | quick 검사, 격리된 PostgreSQL 16 마이그레이션, 합성 배치 2회와 스냅샷 비교, PostgreSQL을 사용하는 FastAPI pytest, 실제 서버와 Chromium Playwright |
+
+검증 로그는 `artifacts/verify/<mode>.<실행 ID>/`에 기록된다. `baseline`은 첫 화면까지 검증하며 pytest의 `comparison` 마커와 Playwright의 `@comparison` 태그를 제외한다. `comparison`은 두 검사까지 모두 실행한다. Playwright 보고서·트레이스는 해당 실행 폴더에 저장된다. 애플리케이션이 없는 초기 체크아웃에서는 전제 조건 검사에서 종료한다.
+
+## 테스트 연결 계약
+
+### P01
+
+- 백엔드 프로젝트는 `backend/`의 `pyproject.toml`과 `uv.lock`을 사용한다. 앱 모듈은 `backend/src/brier`에 둔다. 프론트는 `frontend/`의 npm 잠금 파일과 `typecheck`, `test:unit`, `dev` 스크립트를 사용한다. `test:unit`은 Vitest의 단발 실행이다.
+- `brier.features.select_base_bar(bars, *, prediction_at)`를 실제 피처·기준일 산출 경로에 연결한다. 단일 종목의 행을 받아 해당 컷오프에 사용 가능한 최신 행 또는 `None`을 반환한다. 필드는 `test_point_in_time.py` 픽스처를 따른다.
+- `brier.validation.walkforward.select_training_rows(rows, *, fit_at)`를 실제 fit 후보 선택에 연결한다. 라벨 상태와 컷오프로 거른 행을 반환한다. 필드는 `test_walk_forward.py` 픽스처를 따른다. 앱에 행 타입이 생기면 테스트 준비 코드에서 그 타입으로 변환한다.
+
+### P02
+
+- `backend/alembic.ini`, `brier` CLI 진입점, `configs/validation/verify.yaml`을 제공한다. 검증 설정은 seed 42로 생성한 3종목에 대해 2023-01-02~2024-07-31 원천 범위와 2024-08-01 16:00 KST 컷오프를 사용한다. 테스트 설정에 최종 평가 기간과 한 개의 기준 모델을 등록한다.
+- `DATABASE_URL`은 runner가 생성한 DB를 가리킨다. `DATASET=synthetic`, `BRIER_DATA_DIR`, `BRIER_ARTIFACT_DIR`로 배치와 API를 같은 실행에 묶는다. 데이터·산출물 경로는 실행마다 새로 만들어진다. `scripts/verify-replay.sql`은 마이그레이션으로 생성된 `runs`, `predictions`, `v_eval_rows`를 읽는다.
+- `backend/tests/conftest.py`에 실제 FastAPI 앱을 마이그레이션된 PostgreSQL에 연결하는 `evaluation_client`와 `seed_evaluation(case, *, models, retain=False)` 픽스처를 붙인다. `seed_evaluation`은 고유한 합성 평가 실행, 종목, 라벨, 모델 예측을 저장하고 실행 ID를 반환한다. 데이터는 `fixtures/evaluation.json`을 사용한다. 시점이 생략된 확정 행은 평가 컷오프 전에 확정된 관측 행이고, `p`에 키가 없으면 해당 모델 예측 행을 만들지 않는다. 기본으로 테스트 뒤 생성한 행을 정리하고, `retain=True`인 손계산 실행은 같은 임시 DB의 브라우저 검증에 남긴다.
+- `brier.api.main:app`은 `/api/v1/healthz`를 제공한다. Vite는 `BRIER_API_ORIGIN`으로 `/api`를 프록시한다. Playwright는 API와 Vite 서버를 로컬에서 기동하며, 기본 포트가 사용 중이면 `BRIER_VERIFY_API_PORT`, `BRIER_VERIFY_WEB_PORT`로 지정한다.
+- 대시보드의 `runId` 쿼리로 합성 배치와 손계산 검증 실행을 각각 선택할 수 있다. 화면 URL은 모델·종목 선택을 `model`, `tickers`에 저장한다. `dataset-badge`, `model-card-<model>`, `model-row-<model>`과 카드·행 안의 `brier`, `sample-count` 테스트 ID를 사용한다. Brier 값은 소수점 넷째 자리까지 표시한다.
+
+### P03
+
+- 검증 설정은 세 모델과 충분한 최종 평가 표본을 포함한다. 합성 실행에는 `SYN001`의 기준 모델 대비 로지스틱 회귀가 진 월과 컷오프에 미확정인 이력이 있어야 한다. 고정 seed·합성 생성 규칙으로 이 사례를 재현한다.
+- 모델·종목 선택은 `model-filter`, `ticker-filter` 테스트 ID를 사용한다. 월별 값은 `month-row-<YYYY-MM>-<model>` 내의 `brier`와 `sample-count`로 검증한다.
+- `VITE_BRIER_E2E=1`일 때만 월별 ECharts 인스턴스를 `window.__brier_charts.monthly`에 노출한다. `monthly-chart` 컨테이너, 모델 키를 쓴 시리즈 ID와 `[월, 점수]` 데이터로 실제 클릭 위치를 구한다.
+- 월 상세의 `month-summary` 내에 `brier`, `sample-count`를 두고, 종목 이력은 `prediction-row-<YYYY-MM-DD>`로 검증한다. 월 상세 응답은 `summary.brier`와 `summary.n`을 반환한다.
+
+## 검증 기록
+
+| 작업 | 명령 | 결과 / 로그 | 미검증 |
+|---|---|---|---|
+| H00 | `bash -n scripts/verify.sh`, YAML 검사, TypeScript `--noEmit`, pytest `--collect-only`, Playwright `--list` | 셸·설정·타입 검사 통과, pytest 10건과 Playwright 2건 수집 | 실제 제품과 브라우저를 사용한 인수 테스트 |
+| H00 | `./scripts/verify.sh quick`, `./scripts/verify.sh full` | 앱 구성과 로컬 `uv`가 없어 전제 조건에서 종료. `artifacts/verify/quick.r7sNjZ/prerequisites.log`, `artifacts/verify/full.Onv5jz/prerequisites.log` | P01~P02에서 앱을 연결한 뒤 재실행 |
+| H00 | 임시 CLI·프론트 진입점을 둔 작업 복제본에서 `./scripts/verify.sh full` | PostgreSQL 스냅샷 2회 일치 확인. 두 번째 예측값을 바꾸면 `replay` 단계에서 실패. 두 경우 모두 컨테이너 정리 확인 | 실제 배치 재현은 P02에서 검증 |
+| P01 | `cd backend && uv run --no-sync pytest -m "not postgres and not comparison"` (구현 직후) | H00의 기존 시점 계약 테스트 8건 통과 확인 후 운영 16:00·지연 적재 생략·fit/보정 동일 컷오프·캘린더·라벨 테스트 추가 | — |
+| P01 | `ecc:python-reviewer` 코드 리뷰 | `split_fit_calibration`이 이력이 짧을 때 음수 슬라이스로 보정·purge 창을 줄이는 버그 지적 → 시작 인덱스를 0으로 고정, 회귀 테스트 3건 추가 | 같은 거래일 정정 버전이 여러 개인 입력: `daily_prices`가 키당 1행(정정은 `daily_price_revisions`)이라는 P02 스키마 전제로 처리하지 않음 |
+| P01 | `./scripts/verify.sh quick` | 통과. pytest 30건(2건 postgres 제외), typecheck, Vitest 5건. `artifacts/verify/quick.clQJED/` | KRX 휴장일 YAML의 공지 대조(특히 2026년), FSC 인증 실호출(P04) |
