@@ -725,12 +725,12 @@ GROUP BY CASE WHEN :group_by = 'month' THEN eval_month END;
 
 | 대상 | 버전 식별자 | 저장 위치 |
 |---|---|---|
-| 데이터 | `data_hash` = `(dataset, ticker, trade_date, close, open, high, low, volume, revision)`을 정렬해 만든 SHA-256 (`data_cutoff_at` 이전 공개 행만). 수집 이력은 `ingest_runs`와 `daily_price_revisions` | `runs.data_hash` |
+| 데이터 | `data_hash` = 컷오프에 사용 가능한 시세 행(OHLCV, `revision`, 공개·적재 시각, 출처 구분), 컷오프에 알려진 라벨 행(D-a), 컷오프 시각, 캘린더 버전을 정렬해 만든 SHA-256. 라벨이나 컷오프만 바뀌어도 새 run이 된다 (P02 DB 리뷰 반영). 수집 이력은 `ingest_runs`와 `daily_price_revisions` | `runs.data_hash` |
 | 라벨 정의 | `label_spec_version` (YAML 파일명) | `labels`, `runs` |
 | 피처 | `feature_set_version` + `features.py` 모듈 해시 | `runs`, `predictions.features_digest` |
 | 모델 | `model_version = {key}-{hash8(params+feature_set+label_spec)}@{fit_date}` | `model_fits`, 모델 파일 `artifact_sha256` |
 | 검증 설정 | `config_hash` = 정규화한 YAML의 SHA-256, 표시용 `run_version = wf-v1#{hash8}` | `runs.config_yaml`, `runs.config_hash` |
-| 코드 | `code_git_sha` (dirty면 `-dirty` 접미사, 공개 run에는 dirty를 허용하지 않음) | `runs` |
+| 코드 | `code_git_sha` (dirty면 `-dirty-<diff·미추적 파일 SHA-256 앞 12자>` 접미사라 다른 미커밋 코드가 같은 run을 재사용하지 않음. 로컬 검증은 dirty run 공개를 허용하고, 공개 데모 배포에서 dirty 차단은 P04에서 적용) | `runs` |
 
 ---
 
@@ -770,6 +770,8 @@ gantt
 | 3 | labels, runs, predictions 테이블. **기준 모델만으로** 워크포워드, `v_eval_rows`, `metrics.json` | pytest: SQL Brier == pandas Brier |
 | 4 | FastAPI `/meta`, `/runs`, `/runs/{id}/metrics?group_by=overall\|month`, Pydantic 스키마, openapi-typescript 생성 | httpx 통합 테스트 (테스트 DB) |
 | 5 | React Router + TanStack Query, 합성 배지, 요약 카드 1개 + 월별 라인 차트 (ECharts), Playwright 스모크 | **M1**: 브라우저에서 배치 결과의 월별 Brier가 보이고 E2E 통과 |
+
+> P02 구현 메모: 첫 화면은 의존성을 늘리지 않고 `URLSearchParams` 기반 URL 상태와 `AbortController`로 이전 요청을 버리는 `useApi` 훅(요청 URL = 쿼리 키)으로 만들었다. 월별 성능은 접근 가능한 표로 먼저 보이고, API 타입은 `frontend/src/lib/api.ts`에 수기로 유지한다. ECharts 차트, 월 상세 라우팅, openapi-typescript 생성은 P03에서 도입 여부를 다시 판단한다.
 
 ### W2 — ML 코어
 

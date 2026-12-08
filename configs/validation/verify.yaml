@@ -1,0 +1,19 @@
+# Verification run for ./scripts/verify.sh full (docs/tasks.md P02).
+# Source data: `brier synth generate --seed 42 --tickers 3 --from 2023-01-02 --to 2024-07-31`.
+# Cutoff: `brier backtest --as-of 2024-08-01T16:00:00+09:00`. Labels unknown at the cutoff stay
+# in the prediction history and are excluded from evaluation.
+name: verify-v1
+dataset: synthetic
+label_spec_version: up_t2_close_v1
+models:
+  baseline:
+    window: 60
+    min_history: 20
+periods:
+  # Prediction dates. The baseline needs 20 known labels, so the earliest days are skipped.
+  tuning:
+    from: 2023-02-01
+    to: 2023-12-28
+  evaluation:
+    from: 2024-01-02
+    to: 2024-08-01

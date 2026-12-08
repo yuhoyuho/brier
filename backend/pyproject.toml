@@ -4,12 +4,23 @@ version = "0.1.0"
 description = "Next-trading-day up-probability forecasts for KR equities, validated without look-ahead leakage."
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.14",
+    "fastapi>=0.115",
+    "psycopg[binary]>=3.2",
+    "pydantic>=2.9",
     "pyyaml>=6.0",
+    "sqlalchemy>=2.0.36",
+    "typer>=0.15",
     "tzdata>=2024.1",
+    "uvicorn>=0.32",
 ]
+
+[project.scripts]
+brier = "brier.cli:app"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28",
     "pytest>=8.3",
 ]
 
@@ -19,3 +30,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/brier"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "postgres: needs DATABASE_URL (./scripts/verify.sh full)",
+    "comparison: needs logistic regression and LightGBM runs (profile comparison)",
+]

@@ -6,7 +6,7 @@
 |---|---|---|---|
 | H00 | Claude Code 하네스와 인수 테스트 계약 | — | 완료 |
 | P01 | 예측 계약과 시점 검증 | H00 | 완료 |
-| P02 | 합성 기준 모델에서 첫 화면까지 | P01 | 대기 |
+| P02 | 합성 기준 모델에서 첫 화면까지 | P01 | 완료 |
 | P03 | 세 모델 비교와 월·종목 상세 | P02 | 대기 |
 | P04 | 시세 백필과 포트폴리오 데모 | P03 | 대기 |
 
@@ -20,10 +20,10 @@
 
 ## P02 합성 기준 모델에서 첫 화면까지
 
-- [ ] 빈 PostgreSQL에서 Alembic 마이그레이션, 합성 데이터 생성·수집, 라벨링, 기준 모델 백테스트가 실 CLI로 실행된다.
-- [ ] 같은 합성 배치를 두 번 실행해서 실행 ID, 예측 키·확률, 평가 키·라벨, Brier와 n이 바뀌지 않는다. 중복 키가 생기면 검증에 실패한다.
-- [ ] FastAPI 지표 응답이 고정 픽스처의 전체 `0.3375 (n=4)`, 1월 `0.25 (n=1)`, 2월 `0.3666666667 (n=3)`과 일치한다. 평가 컷오프에 미확정인 행은 집계에서 제외하고 예측 이력에는 남긴다.
-- [ ] 브라우저 카드·표가 합성 배치의 API 값 및 손계산 실행의 `0.3375 (n=4)`를 각각 표시한다. 화면에 합성 데이터 출처가 보인다. `baseline` 프로필로 `full`을 통과한다.
+- [x] 빈 PostgreSQL에서 Alembic 마이그레이션, 합성 데이터 생성·수집, 라벨링, 기준 모델 백테스트가 실 CLI로 실행된다.
+- [x] 같은 합성 배치를 두 번 실행해서 실행 ID, 예측 키·확률, 평가 키·라벨, Brier와 n이 바뀌지 않는다. 중복 키가 생기면 검증에 실패한다.
+- [x] FastAPI 지표 응답이 고정 픽스처의 전체 `0.3375 (n=4)`, 1월 `0.25 (n=1)`, 2월 `0.3666666667 (n=3)`과 일치한다. 평가 컷오프에 미확정인 행은 집계에서 제외하고 예측 이력에는 남긴다.
+- [x] 브라우저 카드·표가 합성 배치의 API 값 및 손계산 실행의 `0.3375 (n=4)`를 각각 표시한다. 화면에 합성 데이터 출처가 보인다. `baseline` 프로필로 `full`을 통과한다.
 
 ## P03 세 모델 비교와 월·종목 상세
 
@@ -80,3 +80,7 @@
 | P01 | `cd backend && uv run --no-sync pytest -m "not postgres and not comparison"` (구현 직후) | H00의 기존 시점 계약 테스트 8건 통과 확인 후 운영 16:00·지연 적재 생략·fit/보정 동일 컷오프·캘린더·라벨 테스트 추가 | — |
 | P01 | `ecc:python-reviewer` 코드 리뷰 | `split_fit_calibration`이 이력이 짧을 때 음수 슬라이스로 보정·purge 창을 줄이는 버그 지적 → 시작 인덱스를 0으로 고정, 회귀 테스트 3건 추가 | 같은 거래일 정정 버전이 여러 개인 입력: `daily_prices`가 키당 1행(정정은 `daily_price_revisions`)이라는 P02 스키마 전제로 처리하지 않음 |
 | P01 | `./scripts/verify.sh quick` | 통과. pytest 30건(2건 postgres 제외), typecheck, Vitest 5건. `artifacts/verify/quick.clQJED/` | KRX 휴장일 YAML의 공지 대조(특히 2026년), FSC 인증 실호출(P04) |
+| P02 | 개발용 PostgreSQL 16 컨테이너에서 `alembic upgrade head` → `downgrade base` → `upgrade head`, 합성 배치 2회 + `verify-replay.sql` 비교, `pytest`(전체, comparison 포함) | 마이그레이션 왕복 성공. 스냅샷 동일(2회차 inserted=0·unchanged=1167, backtest `reused: true`). pytest 43건 통과, 3모델 픽스처 `test_common_sample_and_filtered_brier` 포함 | comparison 프로필 `full`은 P03(로지스틱·LightGBM 배치) 이후 |
+| P02 | `ecc:fastapi-reviewer`, `ecc:database-reviewer` 코드 리뷰 | 반영: 실행 조회를 서비스 데이터셋으로 한정(픽스처는 `synthetic` 소속), 예상 밖 제외 사유·500도 problem+json, `from > to`는 422, `applied.tickers`에 실제 종목 목록, `latest`가 페이지와 무관, 점수 집계에 `run_models` 조인. 실행 식별에 컷오프에 알려진 라벨과 컷오프 시각 추가, dirty 트리는 diff·미추적 파일 해시를 접미사로 사용, 데이터셋별 advisory lock과 재사용 시 재공개, 예측→`tickers`·`runs(id, dataset)` 복합 FK, 확정 라벨이 종가와 일치하고 관측 라벨은 적재 시각을 갖는 CHECK, 모델 간 기준·목표일이 다르면 공통 표본에서 제외되는 뷰 그룹화, 같은 키의 원천 행 중복 시 수집 실패. 회귀 테스트 `test_api_guards.py` 5건 | `ingest_runs`는 재수집마다 감사 행을 남김(스냅샷 비교 대상 아님). 동시 수집 경합은 단일 배치 실행 전제로 다루지 않음 |
+| P02 | `./scripts/verify.sh quick` | 통과. pytest 37건(6건 postgres 제외), typecheck, Vitest 8건. `artifacts/verify/quick.EZdwqD/` | — |
+| P02 | `./scripts/verify.sh full` (baseline) | 통과. 마이그레이션, 합성 배치 2회 스냅샷 동일(예측 1081건, 평가 표본 421건, 기준 모델 Brier 0.257734, 실행 ID 2회 동일), API 계약 pytest 5건, Playwright 1건(배치 실행 카드·표와 손계산 실행 `0.3375 (n=4)`, `합성 데이터` 배지). `artifacts/verify/full.BKex8b/` | API 계약 로그의 경고 1건은 `fastapi.testclient`의 httpx 사용 중단 안내(제3자, 결과 무관). 실행 ID는 코드 상태(커밋·dirty 지문)에 따라 바뀜 |

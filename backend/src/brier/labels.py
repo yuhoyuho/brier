@@ -8,9 +8,12 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from collections.abc import Sequence
+from datetime import date, datetime, time, timedelta
+from typing import Any
 
 from brier.calendar import TradingCalendar
+from brier.rows import field
 from brier.timeutil import kst_at
 
 LABEL_SPEC_VERSION = "up_t2_close_v1"
@@ -50,3 +53,64 @@ def label_available_at(target_date: date, calendar: TradingCalendar) -> datetime
 def label_up(base_close: float | int, target_close: float | int) -> int:
     """1 if the target close is strictly above the base close; a tie is 0."""
     return 1 if target_close > base_close else 0
+
+
+# The label batch records a label shortly after the target bar is both public and ingested.
+# Synthetic runs use this fixed simulated delay instead of wall-clock time (decision D-d).
+CONFIRMATION_DELAY = timedelta(minutes=2)
+
+PENDING = "pending"
+CONFIRMED = "confirmed"
+VOID_MISSING = "void_missing"
+
+
+def build_labels(bars: Sequence[Any], calendar: TradingCalendar) -> list[dict]:
+    """Labels for one ticker's bars: one per prediction date D whose base bar (prev(D)) exists.
+
+    The target is next(D). A target bar that exists confirms the label; one beyond the last
+    bar has not arrived yet (pending); one missing inside the range voids the label.
+    """
+    if not bars:
+        return []
+    by_date = {field(bar, "trade_date"): bar for bar in bars}
+    last_date = max(by_date)
+    labels: list[dict] = []
+    prediction_date = calendar.next_trading_day(min(by_date))
+    final_date = calendar.next_trading_day(last_date)
+    while prediction_date <= final_date:
+        base = by_date.get(calendar.prev_trading_day(prediction_date))
+        target_date = target_date_for(prediction_date, calendar)
+        if base is not None:
+            labels.append(_label(base, by_date.get(target_date), target_date, last_date, calendar))
+        prediction_date = calendar.next_trading_day(prediction_date)
+    return labels
+
+
+def _label(base: Any, target: Any, target_date: date, last_date: date, calendar: TradingCalendar) -> dict:
+    row = {
+        "ticker_code": field(base, "ticker_code"),
+        "base_date": field(base, "trade_date"),
+        "target_date": target_date,
+        "label_spec_version": LABEL_SPEC_VERSION,
+        "base_close": field(base, "close"),
+    }
+    if target is None:
+        return row | {
+            "target_close": None,
+            "y": None,
+            "status": PENDING if target_date > last_date else VOID_MISSING,
+            "availability_basis": field(base, "availability_basis"),
+            "label_available_at": label_available_at(target_date, calendar),
+            "target_ingested_at": None,
+            "confirmed_at": None,
+        }
+    available_at, ingested_at = field(target, "available_at"), field(target, "ingested_at")
+    return row | {
+        "target_close": field(target, "close"),
+        "y": label_up(field(base, "close"), field(target, "close")),
+        "status": CONFIRMED,
+        "availability_basis": field(target, "availability_basis"),
+        "label_available_at": available_at,
+        "target_ingested_at": ingested_at,
+        "confirmed_at": max(available_at, ingested_at) + CONFIRMATION_DELAY,
+    }

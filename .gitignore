@@ -10,3 +10,4 @@ artifacts/
 data/real/
 frontend/playwright-report/
 frontend/test-results/
+data/synthetic/
