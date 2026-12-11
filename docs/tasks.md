@@ -7,7 +7,7 @@
 | H00 | Claude Code 하네스와 인수 테스트 계약 | — | 완료 |
 | P01 | 예측 계약과 시점 검증 | H00 | 완료 |
 | P02 | 합성 기준 모델에서 첫 화면까지 | P01 | 완료 |
-| P03 | 세 모델 비교와 월·종목 상세 | P02 | 진행 중 |
+| P03 | 세 모델 비교와 월·종목 상세 | P02 | 완료 |
 | P04 | 시세 백필과 포트폴리오 데모 | P03 | 대기 |
 
 ## P01 예측 계약과 시점 검증
@@ -30,7 +30,7 @@
 - [x] 로지스틱 회귀와 LightGBM 워크포워드·보정을 추가한다. 한 모델이 빠진 행은 공통 표본에서 빠지고 응답이 각 그룹의 실제 n을 표시한다. 모델 열만 바꿔도 표본이 유지되고 기간·종목 필터는 표본을 좁힌다.
 - [x] 1행·2행인 서로 다른 두 월의 손계산 점수 및 전체·필터 점수를 pytest로 검증한다.
 - [x] Playwright로 모델·종목을 바꿔 같은 실행·필터의 API와 카드·표·차트를 비교한다. 기준 모델에 진 월의 실제 차트 점을 클릭해 해당 월의 예측 내역과 요약을 확인한다. 종목 이력에서 미확정 표시를 확인한다.
-- [ ] `scripts/verify-profile`을 `comparison`으로 올리고 로컬과 수동 GitHub Actions에서 `full`을 통과한다. PR에서 자동화할 때 저장소 Actions 변수 `BRIER_FULL_CI=1`을 설정한다. PR에서는 `comparison`을 강제한다.
+- [x] `scripts/verify-profile`을 `comparison`으로 올리고 로컬과 수동 GitHub Actions에서 `full`을 통과한다. PR에서 자동화할 때 저장소 Actions 변수 `BRIER_FULL_CI=1`을 설정한다. PR에서는 `comparison`을 강제한다.
 
 ## P04 시세 백필과 포트폴리오 데모
 
@@ -88,3 +88,4 @@
 | P03 | `ecc:mle-reviewer`, `ecc:react-reviewer` 코드 리뷰 | 반영: 학습·튜닝 라벨을 (종목, 기준일, 목표일)로 매칭(라이브 관측 봉에서 기준일이 같고 목표일이 다른 라벨로 학습하는 결함, 회귀 테스트 추가). 월 상세의 정렬·제외 행 컨트롤과 제목을 로딩 상태 밖에 두어 포커스 유지, 페이지 오류 경계(헤더·합성 배지 유지), 화면 이동 시 스크롤·제목 포커스·문서 제목, 로딩 `role="status"`, URL의 종목 값이 목록에 없을 때도 선택 상자에 표시, 종목 경로 인코딩, `target`·`download` 링크는 라우터가 가로채지 않음 | 피처 창 안쪽 봉이 늦게 적재되면 이전 사용 가능 봉으로 창을 채움(시점 누수는 아님, 연속 거래일 요구는 후속). 기본 실행 ID를 URL에 기록하지 않음. 월 상세의 정렬·제외 행 상태는 URL 밖 |
 | P03 | `./scripts/verify.sh quick` | 통과. pytest 44건(7건 postgres 제외), typecheck, Vitest 14건. `artifacts/verify/quick.PH7HaI/` | — |
 | P03 | `./scripts/verify.sh full` (comparison) | 통과. 마이그레이션 0002, 3모델 합성 배치 2회 스냅샷 동일(예측 2395건·생략 935건, 2회차 `reused: true`), API 계약 pytest 7건, Playwright 2건(모델·종목 필터 → 카드·표·월 행과 API 일치, 기준 모델에 진 2024-02 차트 점 클릭 → 월 상세 요약 n·Brier 일치, SYN001 이력 `미확정`, 합성 배지). `artifacts/verify/full.kKBrdS/` | 보정 그래프·`/calibration`, 캔들 차트·`/prices`, 모델 파일 디스크 저장, 기간 필터 UI는 후속. macOS 로컬은 `brew install libomp` 필요 |
+| P03 | GitHub Actions `Verify` 수동 실행(`workflow_dispatch`, mode=full, 커밋 `eef7b98`) | 통과(약 2분). https://github.com/yuhoyuho/brier/actions/runs/48744983943 (로그는 실행 산출물 `Upload verification logs`) | PR 자동 실행용 저장소 변수 `BRIER_FULL_CI=1`은 저장소 설정 변경이라 사용자 확인 후 설정(미설정 상태에서는 PR 자동 실행 없음) |
