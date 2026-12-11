@@ -11,3 +11,5 @@ data/real/
 frontend/playwright-report/
 frontend/test-results/
 data/synthetic/
+.DS_Store
+frontend/dist/

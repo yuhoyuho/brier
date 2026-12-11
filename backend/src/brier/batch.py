@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from collections import defaultdict
@@ -19,12 +20,15 @@ import yaml
 from sqlalchemy import Connection, text
 
 from brier.calendar import REPO_ROOT, TradingCalendar
-from brier.features import PredictionSkip, prediction_context
+from brier.feature_set import TickerSeries, build_feature_rows, feature_set_version
+from brier.features import PredictionContext, PredictionSkip, prediction_context
 from brier.labels import LABEL_SPEC_VERSION, build_labels, default_prediction_at
 from brier.models.baseline import INSUFFICIENT_HISTORY, MODEL_KEY, BaselineSpec, baseline_forecast
+from brier.models.learners import LEARNED_MODELS, params_key
 from brier.sources import synthetic
 from brier.timeutil import KST, require_aware
 from brier.validation import versioning
+from brier.validation.learned import WalkForwardSettings, tune, walk_forward
 
 
 def _now() -> datetime:
@@ -248,6 +252,13 @@ def build_label_rows(conn: Connection, *, dataset: str, calendar: TradingCalenda
 
 
 @dataclass(frozen=True)
+class LearnedSpec:
+    model_key: str
+    grid: dict
+    fixed: dict
+
+
+@dataclass(frozen=True)
 class BacktestConfig:
     raw: dict
     text: str
@@ -255,6 +266,8 @@ class BacktestConfig:
     dataset: str
     label_spec_version: str
     baseline: BaselineSpec
+    learned: tuple[LearnedSpec, ...]
+    walkforward: WalkForwardSettings
     tuning_from: date
     tuning_to: date
     eval_from: date
@@ -265,11 +278,13 @@ class BacktestConfig:
         source = path.read_text(encoding="utf-8")
         raw = yaml.safe_load(source)
         models = raw["models"]
-        if set(models) != {MODEL_KEY}:
-            raise ValueError(f"only the baseline model is supported so far, got {sorted(models)}")
+        unknown = set(models) - {MODEL_KEY, *LEARNED_MODELS}
+        if MODEL_KEY not in models or unknown:
+            raise ValueError(f"models must include baseline and only {LEARNED_MODELS}; got {sorted(models)}")
         if raw["label_spec_version"] != LABEL_SPEC_VERSION:
             raise ValueError(f"unsupported label spec {raw['label_spec_version']!r}")
         periods = raw["periods"]
+        wf = raw.get("walkforward", {})
         return cls(
             raw=raw,
             text=source,
@@ -277,6 +292,15 @@ class BacktestConfig:
             dataset=str(raw["dataset"]),
             label_spec_version=raw["label_spec_version"],
             baseline=BaselineSpec(window=int(models[MODEL_KEY]["window"]), min_history=int(models[MODEL_KEY]["min_history"])),
+            learned=tuple(
+                LearnedSpec(key, dict(models[key].get("grid", {})), dict(models[key].get("fixed", {})))
+                for key in LEARNED_MODELS if key in models
+            ),
+            walkforward=WalkForwardSettings(
+                calibration_days=int(wf.get("calibration_days", 60)),
+                purge_days=int(wf.get("purge_days", 2)),
+                min_train_rows=int(wf.get("min_train_rows", 200)),
+            ),
             tuning_from=periods["tuning"]["from"],
             tuning_to=periods["tuning"]["to"],
             eval_from=periods["evaluation"]["from"],
@@ -292,13 +316,18 @@ class BacktestResult:
     skips: int
 
 
+def _learned_version(model_key: str, params: dict) -> str:
+    digest = hashlib.sha256(params_key(params).encode()).hexdigest()[:8]
+    return f"{model_key}-{digest}"
+
+
 def backtest(conn: Connection, *, config: BacktestConfig, as_of: datetime, calendar: TradingCalendar) -> BacktestResult:
     require_aware(as_of, "as_of")
     dataset = config.dataset
     # Serialise backtests per dataset so publishing never races (released at commit).
     conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('brier.backtest:' || :dataset))"), {"dataset": dataset})
     bars = _price_rows(conn, dataset, as_of)
-    # Labels known at the cutoff (decision D-a) feed the baseline, so they are part of the input.
+    # Labels known at the cutoff (decision D-a) feed every model, so they are part of the input.
     known_labels = conn.execute(
         text(
             """
@@ -342,7 +371,7 @@ def backtest(conn: Connection, *, config: BacktestConfig, as_of: datetime, calen
                 feature_set_version, code_git_sha, data_cutoff_at, data_hash, eval_as_of,
                 tuning_from, tuning_to, eval_from, eval_to, status)
             VALUES (:id, :run_version, 'walkforward', :dataset, :config_yaml, :config_hash, :label_spec_version,
-                NULL, :code_git_sha, :as_of, :data_hash, :as_of,
+                :feature_set_version, :code_git_sha, :as_of, :data_hash, :as_of,
                 :tuning_from, :tuning_to, :eval_from, :eval_to, 'running')
             """
         ),
@@ -351,6 +380,7 @@ def backtest(conn: Connection, *, config: BacktestConfig, as_of: datetime, calen
             "run_version": f"{config.name}#{identity['config_hash'].removeprefix('sha256:')[:8]}",
             "config_yaml": config.text,
             "label_spec_version": config.label_spec_version,
+            "feature_set_version": feature_set_version() if config.learned else None,
             "as_of": as_of,
             "tuning_from": config.tuning_from, "tuning_to": config.tuning_to,
             "eval_from": config.eval_from, "eval_to": config.eval_to,
@@ -364,52 +394,80 @@ def backtest(conn: Connection, *, config: BacktestConfig, as_of: datetime, calen
     bars_by_ticker: dict[str, list] = defaultdict(list)
     for bar in bars:
         bars_by_ticker[bar["ticker_code"]].append(bar)
+    all_labels = list(
+        conn.execute(
+            text(
+                """
+                SELECT ticker_code, base_date, target_date, y, status, availability_basis,
+                       label_available_at, target_ingested_at, confirmed_at
+                FROM labels WHERE dataset = :dataset AND label_spec_version = :spec
+                ORDER BY ticker_code, target_date
+                """
+            ),
+            {"dataset": dataset, "spec": config.label_spec_version},
+        ).mappings()
+    )
     labels_by_ticker: dict[str, list] = defaultdict(list)
-    for row in conn.execute(
-        text(
-            """
-            SELECT ticker_code, target_date, y, status, availability_basis,
-                   label_available_at, target_ingested_at, confirmed_at
-            FROM labels WHERE dataset = :dataset AND label_spec_version = :spec
-            ORDER BY ticker_code, target_date
-            """
-        ),
-        {"dataset": dataset, "spec": config.label_spec_version},
-    ).mappings():
+    for row in all_labels:
         labels_by_ticker[row["ticker_code"]].append(row)
 
+    # Prediction contexts for every day with data, so learned models can train on earlier days.
+    first_day = min((bar["trade_date"] for bar in bars), default=None)
+    contexts: dict[tuple[str, date], PredictionContext] = {}
+    context_skips: dict[tuple[str, date], str] = {}
+    run_days: list[date] = []
+    if first_day is not None:
+        for day in calendar.trading_days(calendar.next_trading_day(first_day), config.eval_to):
+            if default_prediction_at(day, calendar) > as_of:
+                break
+            if day >= config.tuning_from:
+                run_days.append(day)
+            for code in sorted(bars_by_ticker):
+                context = prediction_context(bars_by_ticker[code], prediction_date=day, calendar=calendar)
+                if isinstance(context, PredictionSkip):
+                    context_skips[(code, day)] = context.reason
+                else:
+                    contexts[(code, day)] = context
+
+    def role(day: date) -> str:
+        return "evaluation" if day >= config.eval_from else "tuning"
+
     predictions, skips = [], []
-    for day in calendar.trading_days(config.tuning_from, config.eval_to):
+    for day in run_days:
         prediction_at = default_prediction_at(day, calendar)
-        if prediction_at > as_of:
-            break
-        role = "evaluation" if day >= config.eval_from else "tuning"
         for code in sorted(bars_by_ticker):
-            context = prediction_context(bars_by_ticker[code], prediction_date=day, calendar=calendar)
-            if isinstance(context, PredictionSkip):
-                skips.append({"code": code, "day": day, "reason": context.reason})
+            context = contexts.get((code, day))
+            if context is None:
+                skips.append({"key": MODEL_KEY, "code": code, "day": day, "reason": context_skips[(code, day)]})
                 continue
             forecast = baseline_forecast(labels_by_ticker[code], at=prediction_at, spec=config.baseline)
             if forecast.p_up is None:
-                skips.append({"code": code, "day": day, "reason": INSUFFICIENT_HISTORY})
+                skips.append({"key": MODEL_KEY, "code": code, "day": day, "reason": INSUFFICIENT_HISTORY})
                 continue
             predictions.append({
-                "code": code, "day": day, "prediction_at": prediction_at,
+                "key": MODEL_KEY, "code": code, "day": day, "prediction_at": prediction_at,
                 "base_date": context.base_date, "base_close": context.base_close,
-                "target_date": context.target_date, "p_up": forecast.p_up, "role": role,
+                "target_date": context.target_date, "p_up": forecast.p_up, "role": role(day), "fit_id": None,
             })
-    common = {"id": run_id, "key": MODEL_KEY, "dataset": dataset}
+
+    if config.learned:
+        _learned_backtest(
+            conn, run_id=run_id, config=config, calendar=calendar, bars_by_ticker=bars_by_ticker,
+            contexts=contexts, context_skips=context_skips, all_labels=all_labels, run_days=run_days,
+            role=role, predictions=predictions, skips=skips,
+        )
+
     if predictions:
         conn.execute(
             text(
                 """
-                INSERT INTO predictions (run_id, model_key, dataset, ticker_code, prediction_date, prediction_at,
-                    base_date, base_close, target_date, p_up, period_role)
-                VALUES (:id, :key, :dataset, :code, :day, :prediction_at,
-                    :base_date, :base_close, :target_date, :p_up, :role)
+                INSERT INTO predictions (run_id, model_key, model_fit_id, dataset, ticker_code, prediction_date,
+                    prediction_at, base_date, base_close, target_date, p_up, period_role)
+                VALUES (:id, :key, :fit_id, :dataset, :code, :day,
+                    :prediction_at, :base_date, :base_close, :target_date, :p_up, :role)
                 """
             ),
-            [common | row for row in predictions],
+            [{"id": run_id, "dataset": dataset} | row for row in predictions],
         )
     if skips:
         conn.execute(
@@ -419,7 +477,7 @@ def backtest(conn: Connection, *, config: BacktestConfig, as_of: datetime, calen
                 VALUES (:id, :key, :code, :day, :reason)
                 """
             ),
-            [common | row for row in skips],
+            [{"id": run_id} | row for row in skips],
         )
     conn.execute(
         text("UPDATE runs SET status = 'succeeded', finished_at = :now WHERE id = :id"),
@@ -427,6 +485,104 @@ def backtest(conn: Connection, *, config: BacktestConfig, as_of: datetime, calen
     )
     _publish(conn, dataset, run_id)
     return BacktestResult(str(run_id), False, len(predictions), len(skips))
+
+
+def _learned_backtest(
+    conn: Connection,
+    *,
+    run_id: uuid.UUID,
+    config: BacktestConfig,
+    calendar: TradingCalendar,
+    bars_by_ticker: dict[str, list],
+    contexts: dict[tuple[str, date], PredictionContext],
+    context_skips: dict[tuple[str, date], str],
+    all_labels: list,
+    run_days: list[date],
+    role,
+    predictions: list[dict],
+    skips: list[dict],
+) -> None:
+    """Tune each learned model on the tuning period, then walk forward over the whole run."""
+    series = {code: TickerSeries.from_bars(bars) for code, bars in bars_by_ticker.items()}
+    feature_rows, feature_skips = build_feature_rows(
+        series,
+        (
+            {"ticker_code": code, "prediction_date": day, "prediction_at": c.prediction_at,
+             "base_date": c.base_date, "target_date": c.target_date}
+            for (code, day), c in sorted(contexts.items())
+        ),
+    )
+    missing = {(code, day): reason for code, day, reason in feature_skips}
+    labels = {(row["ticker_code"], row["base_date"], row["target_date"]): row for row in all_labels}
+    prediction_at = lambda day: default_prediction_at(day, calendar)  # noqa: E731
+    tuning_days = [day for day in run_days if day <= config.tuning_to]
+    eval_days = [day for day in run_days if day >= config.eval_from]
+    if not eval_days:
+        raise ValueError("the evaluation period has no prediction day before the cutoff")
+    selected_at = prediction_at(eval_days[0])
+    days_in_run = set(run_days)
+
+    for spec in config.learned:
+        tuning = tune(
+            spec.model_key, spec.grid, spec.fixed, feature_rows, labels, tuning_days,
+            prediction_at, selected_at, config.walkforward,
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO run_models (run_id, model_key, model_version, params, tuning)
+                VALUES (:id, :key, :version, CAST(:params AS jsonb), CAST(:tuning AS jsonb))
+                """
+            ),
+            {
+                "id": run_id, "key": spec.model_key, "version": _learned_version(spec.model_key, tuning.params),
+                "params": json.dumps(tuning.params, sort_keys=True),
+                "tuning": json.dumps(
+                    {"selected_at": tuning.selected_at.isoformat(), "scores": tuning.scores}, sort_keys=True
+                ),
+            },
+        )
+        result = walk_forward(
+            spec.model_key, tuning.params, feature_rows, labels, run_days, prediction_at, config.walkforward
+        )
+        fit_ids = [
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO model_fits (run_id, model_key, fit_at, train_from, train_to, calib_from, calib_to,
+                        n_train, n_calib, calibrated, params, artifact_sha256)
+                    VALUES (:id, :key, :fit_at, :train_from, :train_to, :calib_from, :calib_to,
+                        :n_train, :n_calib, :calibrated, CAST(:params AS jsonb), :sha)
+                    RETURNING id
+                    """
+                ),
+                {
+                    "id": run_id, "key": spec.model_key, "fit_at": fit.fit_at, "train_from": fit.train_from,
+                    "train_to": fit.train_to, "calib_from": fit.calib_from, "calib_to": fit.calib_to,
+                    "n_train": fit.n_train, "n_calib": fit.n_calib, "calibrated": fit.model.calibrated,
+                    "params": json.dumps(tuning.params, sort_keys=True), "sha": fit.model.artifact_sha256(),
+                },
+            ).scalar_one()
+            for fit in result.fits
+        ]
+        predicted = set()
+        for prediction in result.predictions:
+            context = contexts[(prediction.ticker_code, prediction.prediction_date)]
+            predicted.add((prediction.ticker_code, prediction.prediction_date))
+            predictions.append({
+                "key": spec.model_key, "code": prediction.ticker_code, "day": prediction.prediction_date,
+                "prediction_at": context.prediction_at, "base_date": context.base_date,
+                "base_close": context.base_close, "target_date": context.target_date,
+                "p_up": prediction.p_up, "role": role(prediction.prediction_date),
+                "fit_id": fit_ids[prediction.fit_index],
+            })
+        reasons = {(code, day): reason for code, day, reason in result.skips}
+        for day in run_days:
+            for code in sorted(bars_by_ticker):
+                if (code, day) in predicted or day not in days_in_run:
+                    continue
+                reason = context_skips.get((code, day)) or missing.get((code, day)) or reasons.get((code, day))
+                skips.append({"key": spec.model_key, "code": code, "day": day, "reason": reason or "not_predicted"})
 
 
 def _publish(conn: Connection, dataset: str, run_id: uuid.UUID) -> None:

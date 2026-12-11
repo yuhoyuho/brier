@@ -1,4 +1,4 @@
-# Verification run for ./scripts/verify.sh full (docs/tasks.md P02).
+# Verification run for ./scripts/verify.sh full (docs/tasks.md P02, P03).
 # Source data: `brier synth generate --seed 42 --tickers 3 --from 2023-01-02 --to 2024-07-31`.
 # Cutoff: `brier backtest --as-of 2024-08-01T16:00:00+09:00`. Labels unknown at the cutoff stay
 # in the prediction history and are excluded from evaluation.
@@ -9,8 +9,30 @@ models:
   baseline:
     window: 60
     min_history: 20
+  # Learned models are tuned on the tuning period (labels known at the first evaluation
+  # prediction time only), then refitted monthly with the chosen setting (development plan 3.2).
+  logreg:
+    grid:
+      C: [0.01, 0.1, 1.0]
+      calibration: [none, sigmoid]
+  lgbm:
+    fixed:
+      learning_rate: 0.03
+      subsample: 0.8
+      colsample_bytree: 0.8
+      seed: 42
+    grid:
+      num_leaves: [7, 15]
+      n_estimators: [100, 300]
+      min_child_samples: [50, 100]
+      calibration: [none, sigmoid]
+walkforward:
+  calibration_days: 60
+  purge_days: 2
+  min_train_rows: 200
 periods:
-  # Prediction dates. The baseline needs 20 known labels, so the earliest days are skipped.
+  # Prediction dates. Early days are skipped until the baseline has 20 known labels and the
+  # learned models have enough training rows; skips are recorded per model.
   tuning:
     from: 2023-02-01
     to: 2023-12-28

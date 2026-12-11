@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
+import { navigate, useLocation } from "./router";
 
-/** Dashboard state stored in the URL: `runId`, `model` and `tickers`. */
-export type DashboardQuery = { runId?: string; model?: string; tickers?: string };
+/** Screen state stored in the URL: run, selected model, ticker filter and drill-down month. */
+export type DashboardQuery = { runId?: string; model?: string; tickers?: string; month?: string };
 
-const KEYS = ["runId", "model", "tickers"] as const;
+const KEYS = ["runId", "model", "tickers", "month"] as const;
 
 export function parseQuery(search: string): DashboardQuery {
   const params = new URLSearchParams(search);
@@ -25,23 +26,16 @@ export function serializeQuery(query: DashboardQuery): string {
   return text ? `?${text}` : "";
 }
 
+export const href = (pathname: string, query: DashboardQuery) => `${pathname}${serializeQuery(query)}`;
+
+/** The current URL query and a setter that keeps the path and pushes a history entry. */
 export function useUrlQuery(): [DashboardQuery, (patch: Partial<DashboardQuery>) => void] {
-  const [query, setQuery] = useState(() => parseQuery(window.location.search));
-
-  useEffect(() => {
-    const onPop = () => setQuery(parseQuery(window.location.search));
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-
+  const location = useLocation();
+  const query = parseQuery(location.search);
   const update = useCallback(
-    (patch: Partial<DashboardQuery>) => {
-      const next = { ...query, ...patch };
-      window.history.pushState(null, "", `${window.location.pathname}${serializeQuery(next)}`);
-      setQuery(next);
-    },
-    [query],
+    (patch: Partial<DashboardQuery>) =>
+      navigate(href(window.location.pathname, { ...parseQuery(window.location.search), ...patch })),
+    [],
   );
-
   return [query, update];
 }

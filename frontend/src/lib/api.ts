@@ -63,11 +63,47 @@ export type PredictionRow = {
   display_status: string;
   confirmed_at: string | null;
   label_available_at: string | null;
+  model_version: string;
 };
 
+export type Page = { page: number; page_size: number; total: number };
+
 export type TickerPredictions = {
+  query: { run_id: string; run_version: string; model: string; ticker_code: string; eval_as_of: string };
+  latest: PredictionRow | null;
   rows: PredictionRow[];
-  page: { page: number; page_size: number; total: number };
+  skips: { prediction_date: string; reason: string }[];
+  page: Page;
+};
+
+export type EvalRow = {
+  prediction_date: string;
+  ticker_code: string;
+  base_date: string;
+  target_date: string;
+  p_model: number | null;
+  p_baseline: number | null;
+  y: number | null;
+  sq_err_model: number | null;
+  sq_err_baseline: number | null;
+  delta: number | null;
+  display_status: string;
+  exclusion_reason: string | null;
+  eligible: boolean;
+};
+
+export type EvalRows = {
+  query: { run_id: string; run_version: string; model: string; model_version_summary: string; month: string | null };
+  summary: {
+    model: string;
+    n: number;
+    low_sample: boolean;
+    brier: number | null;
+    baseline_brier: number | null;
+    delta_vs_baseline: number | null;
+  };
+  rows: EvalRow[];
+  page: Page;
 };
 
 export class ApiError extends Error {

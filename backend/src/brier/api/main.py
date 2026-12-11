@@ -7,7 +7,7 @@ only which rows are aggregated, never the definition (docs/prediction-timeline.m
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -80,6 +80,26 @@ def _run_models(conn: Connection, run_id: UUID) -> dict[str, str]:
     ).all()
     versions = dict(rows)
     return {key: versions[key] for key in _order(list(versions))}
+
+
+def _version_summaries(conn: Connection, run_id: UUID) -> dict[str, str]:
+    """`logreg-9c1e77b0 (35 fits)` for learned models; the plain version for the baseline."""
+    fits = dict(conn.execute(
+        text("SELECT model_key, count(*) FROM model_fits WHERE run_id = :id GROUP BY 1"), {"id": run_id}
+    ).all())
+    return {
+        key: f"{version} ({fits[key]} fits)" if key in fits else version
+        for key, version in _run_models(conn, run_id).items()
+    }
+
+
+def _month_range(month: str) -> tuple[date, date]:
+    try:
+        first = datetime.strptime(month, "%Y-%m").date()
+    except ValueError as error:
+        raise Problem(422, "Invalid month", f"month must be YYYY-MM, got {month!r}") from error
+    following = date(first.year + first.month // 12, first.month % 12 + 1, 1)
+    return first, following - timedelta(days=1)
 
 
 def _run_summary(conn: Connection, run: dict) -> dict:
@@ -187,7 +207,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict:
         with get_engine().connect() as conn:
             run = _run(conn, run_id, settings.dataset)
-            registered = _run_models(conn, run_id)
+            registered = _version_summaries(conn, run_id)
             selected = _split(models) or list(registered)
             unknown = sorted(set(selected) - set(registered))
             if unknown:
@@ -290,6 +310,117 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "empty_reason": None if groups else "no_eligible_rows",
         }
 
+    @router.get("/runs/{run_id}/eval-rows", response_model=schemas.EvalRowsResponse)
+    def eval_rows(
+        run_id: UUID,
+        month: str | None = None,
+        from_: date | None = Query(None, alias="from"),
+        to: date | None = None,
+        tickers: str | None = None,
+        model: str | None = None,
+        include_excluded: bool = False,
+        sort: Literal["date", "delta"] = "date",
+        page: int = Query(1, ge=1),
+        page_size: int = Query(100, ge=1, le=500),
+    ) -> dict:
+        """Evaluation rows behind one month (or range) of the comparison, with the summary that the
+        monthly metrics report for the same run, model and filters."""
+        with get_engine().connect() as conn:
+            run = _run(conn, run_id, settings.dataset)
+            registered = _version_summaries(conn, run_id)
+            model = model or next((key for key in registered if key != "baseline"), "baseline")
+            if model not in registered:
+                raise Problem(422, "Unknown model", f"model {model} is not registered to run {run_id}")
+            if month is not None:
+                if from_ is not None or to is not None:
+                    raise Problem(422, "Invalid range", "use either month or from/to")
+                from_, to = _month_range(month)
+            if from_ is not None and to is not None and from_ > to:
+                raise Problem(422, "Invalid range", f"from {from_} is after to {to}")
+            ticker_list = _split(tickers)
+            applied_from = max(from_ or run["eval_from"], run["eval_from"])
+            applied_to = min(to or run["eval_to"], run["eval_to"])
+            params = {"run_id": run_id, "model": model, "from": applied_from, "to": applied_to, "tickers": ticker_list}
+            joined = """
+                FROM v_eval_rows e
+                LEFT JOIN predictions pm ON pm.run_id = e.run_id AND pm.ticker_code = e.ticker_code
+                     AND pm.prediction_date = e.prediction_date AND pm.base_date = e.base_date
+                     AND pm.target_date = e.target_date AND pm.model_key = :model
+                LEFT JOIN predictions pb ON pb.run_id = e.run_id AND pb.ticker_code = e.ticker_code
+                     AND pb.prediction_date = e.prediction_date AND pb.base_date = e.base_date
+                     AND pb.target_date = e.target_date AND pb.model_key = 'baseline'
+                WHERE e.run_id = :run_id AND e.prediction_date BETWEEN :from AND :to
+                  AND (CAST(:tickers AS text[]) IS NULL OR e.ticker_code = ANY(CAST(:tickers AS text[])))
+            """
+            summary = conn.execute(
+                text(
+                    f"""
+                    SELECT count(*) AS n, avg(power(pm.p_up - e.y, 2)) AS brier,
+                           avg(power(pb.p_up - e.y, 2)) AS baseline_brier
+                    {joined} AND e.eligible
+                    """
+                ),
+                params,
+            ).mappings().one()
+            shown = "" if include_excluded else "AND e.eligible"
+            # Excluded rows still belong to the evaluation period; tuning rows never appear here.
+            scope = f"{joined} AND e.exclusion_reason IS DISTINCT FROM 'outside_eval' {shown}"
+            total = conn.execute(text(f"SELECT count(*) {scope}"), params).scalar_one()
+            order = (
+                "abs(power(pm.p_up - e.y, 2) - power(pb.p_up - e.y, 2)) DESC NULLS LAST, e.prediction_date, e.ticker_code"
+                if sort == "delta" else "e.prediction_date, e.ticker_code"
+            )
+            rows = conn.execute(
+                text(
+                    f"""
+                    SELECT e.prediction_date, e.ticker_code, e.base_date, e.target_date,
+                           pm.p_up AS p_model, pb.p_up AS p_baseline, e.y,
+                           power(pm.p_up - e.y, 2) AS sq_err_model, power(pb.p_up - e.y, 2) AS sq_err_baseline,
+                           e.display_status, e.exclusion_reason, e.eligible
+                    {scope}
+                    ORDER BY {order}
+                    LIMIT :limit OFFSET :offset
+                    """
+                ),
+                params | {"limit": page_size, "offset": (page - 1) * page_size},
+            ).mappings().all()
+        n = summary["n"]
+        brier = float(summary["brier"]) if n else None
+        baseline_brier = float(summary["baseline_brier"]) if n else None
+        return {
+            "query": {
+                "run_id": run_id, "run_version": run["run_version"], "model": model,
+                "model_version_summary": registered[model], "month": month,
+                "applied": {"from": applied_from, "to": applied_to, "tickers": ticker_list},
+                "include_excluded": include_excluded, "sort": sort,
+            },
+            "definition": {
+                "label_spec_version": run["label_spec_version"],
+                "feature_set_version": run["feature_set_version"],
+                "registered_models": _order(list(registered)),
+                "eval_as_of": _kst(run["eval_as_of"]),
+                "data_hash": run["data_hash"],
+                "config_hash": run["config_hash"],
+            },
+            "summary": {
+                "model": model,
+                "n": n,
+                "low_sample": n < THRESHOLDS.low_sample_month,
+                "brier": brier,
+                "baseline_brier": baseline_brier,
+                "delta_vs_baseline": brier - baseline_brier if n else None,
+            },
+            "rows": [
+                {
+                    **row,
+                    "delta": row["sq_err_model"] - row["sq_err_baseline"]
+                    if row["sq_err_model"] is not None and row["sq_err_baseline"] is not None else None,
+                }
+                for row in rows
+            ],
+            "page": {"page": page, "page_size": page_size, "total": total},
+        }
+
     @router.get("/tickers/{code}/predictions", response_model=schemas.TickerPredictions)
     def ticker_predictions(
         code: str,
@@ -317,8 +448,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             total = conn.execute(text(f"SELECT count(*) FROM predictions p WHERE {scope}"), params).scalar_one()
             select = """
                     SELECT p.prediction_date, p.prediction_at, p.base_date, p.target_date, p.p_up,
-                           b.p_up AS baseline_p_up, e.y, e.display_status, e.confirmed_at, e.label_available_at
+                           b.p_up AS baseline_p_up, e.y, e.display_status, e.confirmed_at, e.label_available_at,
+                           f.fit_at
                     FROM predictions p
+                    LEFT JOIN model_fits f ON f.id = p.model_fit_id
                     JOIN v_eval_rows e ON e.run_id = p.run_id AND e.ticker_code = p.ticker_code
                                       AND e.prediction_date = p.prediction_date
                                       AND e.base_date = p.base_date AND e.target_date = p.target_date
@@ -347,8 +480,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ).mappings().all()
 
         def item(row) -> dict:
+            fit_at = row["fit_at"]
             return {
-                **row,
+                **{key: value for key, value in row.items() if key != "fit_at"},
+                "model_version": registered[model] + (f"@{fit_at.astimezone(KST).date()}" if fit_at else ""),
                 "prediction_at": _kst(row["prediction_at"]),
                 "confirmed_at": _kst(row["confirmed_at"]),
                 "label_available_at": _kst(row["label_available_at"]),

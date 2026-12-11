@@ -18,3 +18,7 @@ tr.worse td { background: #fff0ee; }
 .warning { color: #9a6700; }
 .empty { color: #57606a; font-style: italic; }
 footer { margin-top: 2rem; color: #57606a; font-size: 0.85rem; }
+header h1 a { color: inherit; text-decoration: none; }
+.chip { display: inline-block; margin-right: 0.35rem; padding: 0.05rem 0.45rem; border: 1px solid #cf222e; border-radius: 999px; color: #cf222e; text-decoration: none; font-size: 0.85rem; }
+tr.excluded td, tr.excluded th { color: #8c959f; }
+details { margin: 0.75rem 0; }

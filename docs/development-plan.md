@@ -789,6 +789,8 @@ gantt
 | 12(반)–14 | 모델 비교 화면 완성: 필터와 URL 동기화, 카드 3개, 비교 표, 나쁜 달 표시와 클릭, sr-only 표, 보정 그래프, 상태 UI 4종. 월별 예측 내역 페이지 | Vitest: 포맷·상태 분기, Playwright: 필터 → n 변화 |
 | 15 | 종목 상세: 최신 예측 카드, 캔들 + 확률 차트 connect, 이력 표(미확정/무효/생략), KST 툴팁 | Playwright를 `timezoneId: America/New_York`로 실행해도 KST 표기 |
 
+> P03 구현 메모: 로지스틱 회귀(`alpha=1/C`)와 LightGBM(결정적 설정, `n_jobs=1`)을 매월 첫 예측일 16:00에 재학습하고, 학습·보정 라벨은 그 시각에 알려진 것만 쓴다(보정 60거래일, purge 2일, 표본 200행 미만이면 `insufficient_training`). 튜닝은 튜닝 구간 예측을 최종 평가 첫날 16:00까지 알려진 라벨로만 채점한다. fit 범위·건수·파라미터·산출물 해시는 `model_fits`에, 예측은 `model_fit_id`로 연결한다. 화면은 ECharts(`echarts/core` 트리 셰이킹)와 직접 작성한 경로 라우터(`/`, `/runs/:runId/eval-rows`, `/tickers/:code`)를 쓰며 React Router·TanStack Query·openapi-typescript는 도입하지 않았다. 보정 그래프·`/calibration`, 캔들 차트·`/prices`, 모델 파일 디스크 저장, 기간 필터 UI는 후속 작업으로 남긴다. macOS에서 LightGBM을 쓰려면 `brew install libomp`가 필요하다(Linux CI는 불필요).
+
 ### W4 — 운영, 검증, 제출
 
 | 일 | 작업 | 완료 확인 |

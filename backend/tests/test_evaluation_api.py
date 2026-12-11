@@ -104,3 +104,29 @@ def test_common_sample_and_filtered_brier(evaluation_client, seed_evaluation, ev
     one_model = get_json(evaluation_client, path, group_by="overall", models="logreg")
     assert one_model["n_eligible"] == 3
     assert one_model["groups"][0]["models"]["logreg"]["brier"] == pytest.approx(0.125)
+
+
+@pytest.mark.comparison
+def test_eval_rows_summary_matches_month_group(evaluation_client, seed_evaluation, evaluation_case):
+    run = seed_evaluation(evaluation_case, models=MODELS)
+    detail = get_json(evaluation_client, f"/runs/{run}/eval-rows", month="2024-02", model="logreg")
+    # Same two rows as the February metrics group: logreg 0.15625, baseline 0.145.
+    assert detail["summary"]["n"] == 2
+    assert detail["summary"]["brier"] == pytest.approx(0.15625, rel=0, abs=1e-9)
+    assert detail["summary"]["baseline_brier"] == pytest.approx(0.145, rel=0, abs=1e-9)
+    assert len(detail["rows"]) == 2 and all(row["eligible"] for row in detail["rows"])
+    for row in detail["rows"]:
+        assert row["sq_err_model"] == pytest.approx((row["p_model"] - row["y"]) ** 2)
+
+    with_excluded = get_json(
+        evaluation_client, f"/runs/{run}/eval-rows", month="2024-02", model="logreg", include_excluded="true"
+    )
+    assert with_excluded["summary"] == detail["summary"]
+    assert len(with_excluded["rows"]) >= len(detail["rows"])
+
+    filtered = get_json(evaluation_client, f"/runs/{run}/eval-rows", month="2024-02", model="lgbm", tickers="SYN002")
+    assert filtered["summary"]["n"] == 1
+    assert filtered["summary"]["brier"] == pytest.approx(0.16, rel=0, abs=1e-9)
+
+    bad = evaluation_client.get(f"/api/v1/runs/{run}/eval-rows", params={"month": "2024-13"})
+    assert bad.status_code == 422

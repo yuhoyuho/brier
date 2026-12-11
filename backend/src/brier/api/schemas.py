@@ -129,6 +129,7 @@ class PredictionRow(BaseModel):
     display_status: str
     confirmed_at: str | None
     label_available_at: str | None
+    model_version: str
 
 
 class PredictionSkipRow(BaseModel):
@@ -147,4 +148,37 @@ class TickerPredictions(BaseModel):
     latest: PredictionRow | None
     rows: list[PredictionRow]
     skips: list[PredictionSkipRow]
+    page: Page
+
+
+class EvalRow(BaseModel):
+    prediction_date: date
+    ticker_code: str
+    base_date: date
+    target_date: date
+    p_model: float | None
+    p_baseline: float | None
+    y: int | None
+    sq_err_model: float | None
+    sq_err_baseline: float | None
+    delta: float | None
+    display_status: str
+    exclusion_reason: str | None
+    eligible: bool
+
+
+class EvalRowsSummary(BaseModel):
+    model: str
+    n: int
+    low_sample: bool
+    brier: float | None
+    baseline_brier: float | None
+    delta_vs_baseline: float | None
+
+
+class EvalRowsResponse(BaseModel):
+    query: dict
+    definition: Definition
+    summary: EvalRowsSummary
+    rows: list[EvalRow]
     page: Page
