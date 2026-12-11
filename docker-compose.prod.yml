@@ -1,0 +1,73 @@
+# Public synthetic demo on one host: PostgreSQL, a one-shot demo batch, the API and Caddy.
+#   BRIER_CODE_SHA=$(git rev-parse HEAD) POSTGRES_PASSWORD=... docker compose -f docker-compose.prod.yml up -d --build
+# The API refuses to start unless DATASET=synthetic (PUBLIC_DEMO=1); real FSC data stays local.
+name: brier
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: deploy/Dockerfile.api
+    args:
+      BRIER_CODE_SHA: ${BRIER_CODE_SHA:?set BRIER_CODE_SHA=$(git rev-parse HEAD) from a clean checkout}
+  image: brier-api:${BRIER_CODE_SHA}
+  environment:
+    DATABASE_URL: postgresql+psycopg://brier:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/brier
+    DATASET: synthetic
+    PUBLIC_DEMO: "1"
+    FSC_API_KEY: ""
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: brier
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: brier
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brier -d brier"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  demo-batch:
+    <<: *app
+    command: ["scripts/demo-batch.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *app
+    depends_on:
+      demo-batch:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    environment:
+      BRIER_SITE: ${BRIER_SITE:-:80}
+    ports:
+      - "${BRIER_HTTP_PORT:-80}:80"
+      - "${BRIER_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  caddy_data:

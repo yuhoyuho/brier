@@ -1,0 +1,21 @@
+# BRIER_SITE is a domain for automatic HTTPS (e.g. brier.example.com; Caddy redirects HTTP to HTTPS)
+# or ":80" for plain HTTP, e.g. behind another TLS proxy. HSTS is not sent; add it once the domain is final.
+{$BRIER_SITE::80} {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		-Server
+	}
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		root * /srv
+		# Client-side routes (/runs/:id/eval-rows, /tickers/:code) fall back to the SPA shell.
+		try_files {path} /index.html
+		file_server
+	}
+}

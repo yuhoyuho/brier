@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.14",
     "fastapi>=0.115",
+    "httpx>=0.28",
     "lightgbm>=4.7.0",
     "numpy>=2.5.5",
     "psycopg[binary]>=3.2",
@@ -23,7 +24,6 @@ brier = "brier.cli:app"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28",
     "pytest>=8.3",
 ]
 

@@ -47,3 +47,5 @@ delta_vs_baseline = Brier(model, S) - Brier(baseline, S)
 - 공공데이터포털은 기준일 다음 영업일 13시 이후 갱신을 안내한다. `GetStockSecuritiesInfoService_V2` 기본 주소와 `beginBasDt` 포함, `endBasDt` 미포함 조건을 문서에서 확인했다. [금융위원회 주식시세정보](https://www.data.go.kr/data/15094808/openapi.do)
 - 백테스트는 해당 날짜의 13:00을 추정 공개 시각으로 사용한다. 금요일 지연 적재와 화요일 라벨 지연 사례의 분 단위 시각은 합성 입력이다.
 - 인증 실호출, 응답 필드·오퍼레이션 경로, 실제 갱신 지연, 조회 범위와 페이지 한도는 미확인이다. 실호출 결과는 개발 기획서 §12의 항목에 맞춰 `docs/verification-log.md`에 기록한다.
+- 백필 수집기(`brier ingest --source fsc`)는 받은 봉을 `rule_assumed`로 저장한다. `available_at`은 다음 거래일 13:00 KST, `ingested_at`은 실제 최초 적재 시각이다. 재실행에서 원문 해시가 같으면 최초 적재 시각을 유지하고, 값이 바뀌면 정정 이력을 남긴다. `rule_assumed` 봉은 `available_at`만으로 사용 가능 여부를 판정하므로 백필 시각이 과거 예측을 막지 않는다.
+- 수집기는 `beginBasDt`를 포함, `endBasDt`를 미포함으로 보고 요청 종료일 다음 날을 `endBasDt`로 보낸다. `likeSrtnCd`는 접두 일치이므로 요청한 단축코드와 정확히 같은 행만 저장한다. 캘린더상 휴장일 행이나 필수 필드가 빠진 행이 오면 적재하지 않고 실패한다.

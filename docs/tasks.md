@@ -8,7 +8,7 @@
 | P01 | 예측 계약과 시점 검증 | H00 | 완료 |
 | P02 | 합성 기준 모델에서 첫 화면까지 | P01 | 완료 |
 | P03 | 세 모델 비교와 월·종목 상세 | P02 | 완료 |
-| P04 | 시세 백필과 포트폴리오 데모 | P03 | 대기 |
+| P04 | 시세 백필과 포트폴리오 데모 | P03 | 진행 중 |
 
 ## P01 예측 계약과 시점 검증
 
@@ -70,6 +70,12 @@
 - `VITE_BRIER_E2E=1`일 때만 월별 ECharts 인스턴스를 `window.__brier_charts.monthly`에 노출한다. `monthly-chart` 컨테이너, 모델 키를 쓴 시리즈 ID와 `[월, 점수]` 데이터로 실제 클릭 위치를 구한다.
 - 월 상세의 `month-summary` 내에 `brier`, `sample-count`를 두고, 종목 이력은 `prediction-row-<YYYY-MM-DD>`로 검증한다. 월 상세 응답은 `summary.brier`와 `summary.n`을 반환한다.
 
+### P04
+
+- `brier fsc probe`와 `brier ingest --source fsc --ticker`는 `DATASET=fsc`, `PUBLIC_DEMO=0`, `FSC_API_KEY`가 있을 때만 실행된다. 원문 페이지는 `data/real/fsc/<코드>/`에 저장하고 키는 오류 메시지에서 가린다. 수집기 단위 테스트는 네트워크 없이 `httpx.MockTransport`로 페이지네이션·재시도·오류 코드·접두 일치 제거·`rule_assumed` 시각을 검증한다.
+- 공개 프로필은 `PUBLIC_DEMO=1`이다. API는 `DATASET=synthetic`이 아니면 기동하지 않고, 백테스트는 깨끗한 40자 커밋 SHA(컨테이너는 `BRIER_CODE_SHA`)에서만 실행을 만든다.
+- `docker-compose.prod.yml`은 `db` → `demo-batch`(`scripts/demo-batch.sh`, `verify.sh full`과 같은 입력) → `api` → `web`(Caddy, `/api` 프록시와 SPA 경로 대체) 순서로 기동한다.
+
 ## 검증 기록
 
 | 작업 | 명령 | 결과 / 로그 | 미검증 |
@@ -89,3 +95,8 @@
 | P03 | `./scripts/verify.sh quick` | 통과. pytest 44건(7건 postgres 제외), typecheck, Vitest 14건. `artifacts/verify/quick.PH7HaI/` | — |
 | P03 | `./scripts/verify.sh full` (comparison) | 통과. 마이그레이션 0002, 3모델 합성 배치 2회 스냅샷 동일(예측 2395건·생략 935건, 2회차 `reused: true`), API 계약 pytest 7건, Playwright 2건(모델·종목 필터 → 카드·표·월 행과 API 일치, 기준 모델에 진 2024-02 차트 점 클릭 → 월 상세 요약 n·Brier 일치, SYN001 이력 `미확정`, 합성 배지). `artifacts/verify/full.kKBrdS/` | 보정 그래프·`/calibration`, 캔들 차트·`/prices`, 모델 파일 디스크 저장, 기간 필터 UI는 후속. macOS 로컬은 `brew install libomp` 필요 |
 | P03 | GitHub Actions `Verify` 수동 실행(`workflow_dispatch`, mode=full, 커밋 `eef7b98`) | 통과(약 2분). https://github.com/yuhoyuho/brier/actions/runs/48744983943 (로그는 실행 산출물 `Upload verification logs`) | 사용자 확인 후 `gh variable set BRIER_FULL_CI --body 1`로 저장소 변수 설정(2026-12-11). PR에서의 첫 자동 실행은 아직 없음 |
+| P04 | `cd backend && uv run --no-sync pytest tests/test_fsc.py` | FSC 수집기·공개 가드 8건 통과(네트워크 없이 `httpx.MockTransport`): 페이지네이션과 `endBasDt` 미포함, 5xx 재시도, 키 오류·결과 코드 오류에서 원문·퍼센트 인코딩 키 가림, 접두 일치 행 제거, `rule_assumed` 공개 시각, 6자리 코드 검증, `PUBLIC_DEMO=1`에서 API·FSC 명령 거부, 깨끗한 커밋만 공개 | FSC 인증 실호출(키 없음) |
+| P04 | `BRIER_CODE_SHA=$(git rev-parse HEAD) POSTGRES_PASSWORD=… BRIER_HTTP_PORT=8088 docker compose -f docker-compose.prod.yml up -d --build` (로컬) | 데모 배치: 예측 2395·생략 935, 공통 표본 Brier 기준 0.257734·로지스틱 0.256740·LightGBM 0.257059(로컬 검증과 동일). 배치 재실행 `reused: true`. Caddy 경유 `/`, `/runs/<id>/eval-rows?...`, `/tickers/SYN001` 200, 월 상세 API 요약 일치, CSP 적용 후 차트·합성 배지 렌더링(콘솔 오류 없음). `DATASET=fsc`로 `api` 실행 시 `RuntimeError: PUBLIC_DEMO=1 requires DATASET=synthetic`(종료 1), `demo-batch`는 종료 2 | 공개 URL 배포(대상 호스트 미정) |
+| P04 | `ecc:security-reviewer` 코드 리뷰 | 치명·높음 없음. 반영: `.dockerignore`를 모든 깊이에 적용(`**/.env*`, `**/data`), 키를 원문·퍼센트 인코딩 형태 모두 가리고 결과 코드 오류도 가림, httpx 요청 로그를 WARNING으로, `--ticker` 6자리 검증(경로 이탈 방지), CSP 헤더, `.env.example`의 DB 비밀번호를 빈 값으로 | `web`(Caddy) 컨테이너는 root로 실행. HSTS는 도메인 확정 후 추가 |
+| P04 | `./scripts/verify.sh quick` | 통과. pytest 52건(7건 postgres 제외), typecheck, Vitest 14건. `artifacts/verify/quick.6fheXn/` | — |
+| P04 | `BRIER_REQUIRE_COMPARISON=1 ./scripts/verify.sh full` (`/verify-release`, comparison) | 통과. 합성 배치 2회 스냅샷 동일(예측 2395·생략 935, 2회차 `reused: true`), API 계약 7건, Playwright 2건. `artifacts/verify/full.c6S2ZC/` (보안 리뷰 반영 전 실행. 이후 변경은 수집기·배포 파일만이며 `quick`으로 재확인) | FSC 실호출, 공개 URL |

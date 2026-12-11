@@ -69,7 +69,13 @@ export function MonthlyChart({
         data: points,
         symbolSize: 9,
         z: 3,
-        markLine: { silent: true, symbol: "none", lineStyle: { type: "dotted", color: "#8c959f" }, data: [{ yAxis: 0.25 }] },
+        markLine: {
+          silent: true,
+          symbol: "none",
+          label: { position: "insideEndTop", formatter: "0.25 (항상 50%)" },
+          lineStyle: { type: "dotted", color: "#8c959f" },
+          data: [{ yAxis: 0.25 }],
+        },
         // Months where the model is worse than the baseline on the same rows: red ring.
         markPoint: {
           silent: true,

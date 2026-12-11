@@ -8,6 +8,7 @@ Hashes never include run-specific paths, wall-clock times or file modification t
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 import subprocess
 import uuid
@@ -57,7 +58,8 @@ def code_git_sha(repo: Path) -> str:
         diff = _git(repo, "diff", "HEAD", "--binary")
         untracked = _git(repo, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")
     except (OSError, subprocess.CalledProcessError):
-        return "unknown"
+        # Container images carry no .git; the build passes the commit it was built from.
+        return os.environ.get("BRIER_CODE_SHA", "").strip() or "unknown"
     untracked = sorted(name for name in untracked if name)
     if not diff and not untracked:
         return sha
@@ -72,3 +74,8 @@ def code_git_sha(repo: Path) -> str:
 
 def walkforward_run_id(*, dataset: str, config_hash: str, data_hash: str, code_git_sha: str) -> uuid.UUID:
     return uuid.uuid5(RUN_NAMESPACE, f"walkforward|{dataset}|{config_hash}|{data_hash}|{code_git_sha}")
+
+
+def is_releasable(code_git_sha: str) -> bool:
+    """A public demo run must come from a clean, known commit (40 hex characters)."""
+    return len(code_git_sha) == 40 and all(c in "0123456789abcdef" for c in code_git_sha)

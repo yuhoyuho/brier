@@ -89,7 +89,7 @@ def ingest_bars(conn: Connection, *, dataset: str, source: str, bars: list, star
     keys = [(bar.ticker_code, bar.trade_date) for bar in selected]
     if len(keys) != len(set(keys)):
         raise ValueError("source returned more than one bar for the same ticker and trade date")
-    names = {bar.ticker_code: bar.name for bar in selected}
+    names = {bar.ticker_code: (bar.name, getattr(bar, "market", synthetic.MARKET)) for bar in selected}
     if names:
         conn.execute(
             text(
@@ -99,7 +99,10 @@ def ingest_bars(conn: Connection, *, dataset: str, source: str, bars: list, star
                 ON CONFLICT (dataset, ticker_code) DO UPDATE SET name = EXCLUDED.name
                 """
             ),
-            [{"dataset": dataset, "code": code, "name": name, "market": synthetic.MARKET} for code, name in sorted(names.items())],
+            [
+                {"dataset": dataset, "code": code, "name": name, "market": market}
+                for code, (name, market) in sorted(names.items())
+            ],
         )
     existing = {
         (row.ticker_code, row.trade_date): row

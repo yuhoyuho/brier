@@ -1,0 +1,19 @@
+# API and batch image. The project is installed editable under /app so REPO_ROOT resolves to /app.
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+ENV UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/backend/.venv PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY backend/pyproject.toml backend/uv.lock backend/
+RUN cd backend && uv sync --frozen --no-dev --no-install-project
+COPY backend backend
+COPY configs configs
+COPY scripts/demo-batch.sh scripts/demo-batch.sh
+RUN cd backend && uv sync --frozen --no-dev
+# Runs need a known commit: the build passes the one it was built from (no .git in the image).
+ARG BRIER_CODE_SHA=unknown
+ENV BRIER_CODE_SHA=${BRIER_CODE_SHA} DATASET=synthetic PUBLIC_DEMO=1 BRIER_DATA_DIR=/data UV_CACHE_DIR=/tmp/uv-cache
+RUN useradd --system --uid 10001 brier && mkdir -p /data && chown brier /data
+USER brier
+EXPOSE 8000
+CMD ["uv", "run", "--project", "backend", "--no-sync", "uvicorn", "brier.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

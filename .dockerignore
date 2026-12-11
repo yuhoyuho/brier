@@ -1,0 +1,13 @@
+**/.git
+**/.env
+**/.env.*
+**/.venv
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/artifacts
+**/data
+frontend/dist
+frontend/playwright-report
+frontend/test-results
+**/.DS_Store
